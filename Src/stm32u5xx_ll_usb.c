@@ -2172,6 +2172,11 @@ HAL_StatusTypeDef USB_HC_Halt(const USB_OTG_GlobalTypeDef *USBx, uint8_t hc_num)
   uint32_t ChannelEna = (USBx_HC(hcnum)->HCCHAR & USB_OTG_HCCHAR_CHENA) >> 31;
   uint32_t SplitEna = (USBx_HC(hcnum)->HCSPLT & USB_OTG_HCSPLT_SPLITEN) >> 31;
 
+  if ((USBx_HC(hcnum)->HCINT & USB_OTG_HCINT_CHH) != 0U)
+  {
+    return HAL_OK;
+  }
+
   /* In buffer DMA, Channel disable must not be programmed for non-split periodic channels.
      At the end of the next uframe/frame (in the worst case), the core generates a channel halted
      and disables the channel automatically. */
