@@ -230,6 +230,7 @@ typedef struct
                                                                              (HCD_DEVICE_SPEED_xxx)             */
 
 #if defined (USB_OTG_FS) || defined (USB_OTG_HS)
+  __IO uint8_t halt_req;        /*!< USB Host channel halt request                                              */
   uint8_t   do_ping;            /*!< Enable or disable the use of the PING protocol for HS mode.                */
   uint8_t   do_ssplit;          /*!< Enable start split transaction in HS mode.                                 */
   uint8_t   do_csplit;          /*!< Enable complete split transaction in HS mode.                              */

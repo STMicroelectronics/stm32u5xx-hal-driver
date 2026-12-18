@@ -228,6 +228,7 @@ HAL_StatusTypeDef HAL_HCD_HC_Init(HCD_HandleTypeDef *hhcd, uint8_t ch_num, uint8
 
   __HAL_LOCK(hhcd);
   hhcd->hc[ch_num].do_ping = 0U;
+  hhcd->hc[ch_num].halt_req = 0U;
   hhcd->hc[ch_num].dev_addr = dev_address;
   hhcd->hc[ch_num].ch_num = ch_num;
   hhcd->hc[ch_num].ep_type = ep_type;
@@ -282,6 +283,10 @@ HAL_StatusTypeDef HAL_HCD_HC_Halt(HCD_HandleTypeDef *hhcd, uint8_t ch_num)
   HAL_StatusTypeDef status = HAL_OK;
 
   __HAL_LOCK(hhcd);
+
+  /* Set the halt request */
+  hhcd->hc[ch_num].halt_req = 1U;
+
   (void)USB_HC_Halt(hhcd->Instance, ch_num);
   __HAL_UNLOCK(hhcd);
 
@@ -530,6 +535,7 @@ HAL_StatusTypeDef HAL_HCD_HC_SubmitRequest(HCD_HandleTypeDef *hhcd,
   hhcd->hc[ch_num].xfer_count = 0U;
   hhcd->hc[ch_num].ch_num = ch_num;
   hhcd->hc[ch_num].state = HC_IDLE;
+  hhcd->hc[ch_num].halt_req = 0U;
 
   return USB_HC_StartXfer(hhcd->Instance, &hhcd->hc[ch_num], (uint8_t)hhcd->Init.dma_enable);
 }
@@ -1300,9 +1306,23 @@ static void HCD_HC_IN_IRQHandler(HCD_HandleTypeDef *hhcd, uint8_t chnum)
   }
   else if (__HAL_HCD_GET_CH_FLAG(hhcd, chnum, USB_OTG_HCINT_TXERR))
   {
-    __HAL_HCD_CLEAR_HC_INT(chnum, USB_OTG_HCINT_TXERR);
-    hhcd->hc[chnum].state = HC_XACTERR;
-    (void)USB_HC_Halt(hhcd->Instance, chnum);
+    /* In buffer DMA, the core halts a non-split channel on XactErr and reports it with CHH */
+    if ((hhcd->Init.dma_enable == 0U) || (hhcd->hc[chnum].do_ssplit == 1U))
+    {
+      if (__HAL_HCD_GET_CH_FLAG(hhcd, chnum, USB_OTG_HCINT_CHH))
+      {
+        __HAL_HCD_CLEAR_HC_INT(chnum, USB_OTG_HCINT_CHH);
+      }
+
+      __HAL_HCD_CLEAR_HC_INT(chnum, USB_OTG_HCINT_TXERR);
+      hhcd->hc[chnum].state = HC_XACTERR;
+      (void)USB_HC_Halt(hhcd->Instance, chnum);
+    }
+    else
+    {
+      __HAL_HCD_CLEAR_HC_INT(chnum, USB_OTG_HCINT_TXERR);
+      hhcd->hc[chnum].state = HC_XACTERR;
+    }
   }
   else
   {
@@ -1551,11 +1571,24 @@ static void HCD_HC_IN_IRQHandler(HCD_HandleTypeDef *hhcd, uint8_t chnum)
         }
       }
     }
-    else if (hhcd->hc[chnum].state == HC_BBLERR)
+    else if ((hhcd->hc[chnum].state == HC_IDLE) &&
+             (hhcd->Init.dma_enable == 1U) &&
+             (hhcd->hc[chnum].do_ssplit == 0U) &&
+             (hhcd->hc[chnum].halt_req == 0U) &&
+             ((hhcd->hc[chnum].ep_type == EP_TYPE_CTRL) ||
+              (hhcd->hc[chnum].ep_type == EP_TYPE_BULK)))
     {
-      hhcd->hc[chnum].state = HC_HALTED;
-      hhcd->hc[chnum].ErrCnt++;
-      hhcd->hc[chnum].urb_state = URB_ERROR;
+      /* Halt neither requested nor caused by XferCompl, STALL, BblErr or XactErr:
+         re-activate the channel for IN-NAK */
+      __HAL_HCD_CLEAR_HC_INT(chnum, USB_OTG_HCINT_NAK);
+
+      /* HCTSIZ and HCDMA hold the remaining transfer: re-activate the channel */
+      tmpreg = USBx_HC(chnum)->HCCHAR;
+      tmpreg &= ~USB_OTG_HCCHAR_CHDIS;
+      tmpreg |= USB_OTG_HCCHAR_CHENA;
+      USBx_HC(chnum)->HCCHAR = tmpreg;
+
+      return;
     }
     else
     {
